@@ -1,0 +1,11 @@
+Acá van las grabaciones reales de la interfaz de FileReduzee.
+
+Nombres esperados (ver src/data.ts y la sección 5 de GUION.md):
+  comprimir-escritorio.mp4   1440x900, 30 fps
+  comprimir-celular.mp4      390x844 (o el doble), 30 fps
+  convertir-escritorio.mp4   1440x900, 30 fps
+  convertir-celular.mp4      390x844 (o el doble), 30 fps
+  word-resultado.mp4         700x900, 30 fps
+
+Después de copiar uno, poner `listo: true` en su entrada de CLIPS (src/data.ts).
+Mientras falte, el video usa la interfaz recreada en código.
