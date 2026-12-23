@@ -1,0 +1,32 @@
+# En cada push, en cada PR y una vez por semana (aunque nadie toque nada, se
+# descubren vulnerabilidades nuevas en dependencias viejas): auditoría de
+# dependencias y compilación.
+name: Seguridad
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "0 12 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  auditoria:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      # Sólo lo que viaja al navegador, y desde severidad alta.
+      - name: Dependencias vulnerables
+        run: npm audit --omit=dev --audit-level=high
+      - name: Pruebas
+        run: npm test
+      - name: Compilación
+        run: npm run build

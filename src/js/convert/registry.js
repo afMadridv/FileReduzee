@@ -3,7 +3,8 @@
 //
 // Regla: sólo entra una conversión que funciona de verdad en el navegador y
 // da un archivo útil. Las que conservan menos de lo que su nombre promete
-// (PDF → DOCX sólo trae texto) lo dicen en la etiqueta, no en letra chica.
+// (PPTX → DOCX trae el contenido, no el diseño) lo dicen en la etiqueta, no
+// en letra chica.
 
 import { extensionOf } from '../utils/format.js';
 
@@ -64,19 +65,19 @@ const SOURCES = {
   weba: { family: 'audio', targets: AUDIO_TARGETS, default: 'mp3' },
 };
 
+// Para el atributo accept del selector de archivos.
+export const ACCEPT = Object.keys(SOURCES).map((ext) => `.${ext}`).join(',');
+
 // Etiquetas que dicen lo que realmente sale. Clave "origen>destino" para los
 // casos especiales; si no hay, vale la del destino.
 const SPECIAL_LABELS = {
-  'pdf>docx': 'DOCX · sólo texto',
-  'pdf>md': 'MD · sólo texto',
-  'pdf>html': 'HTML · sólo texto',
-  'pdf>txt': 'TXT',
+  'pdf>docx': 'DOCX · editable',
   'pdf>png': 'PNG · una por página',
   'pdf>jpg': 'JPG · una por página',
-  'pptx>docx': 'DOCX · texto de diapositivas',
+  'pptx>docx': 'DOCX · contenido, sin diseño',
   'pptx>txt': 'TXT · texto de diapositivas',
-  'pptx>md': 'MD · texto de diapositivas',
-  'pptx>html': 'HTML · texto de diapositivas',
+  'pptx>md': 'MD · contenido, sin diseño',
+  'pptx>html': 'HTML · contenido, sin diseño',
   'gif>mp4': 'MP4 · animación',
   'gif>webm': 'WEBM · animación',
   'gif>png': 'PNG · primer cuadro',

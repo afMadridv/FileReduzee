@@ -5,6 +5,8 @@
 import { withMediaFile, run, readBlob, probe, HARD_LIMIT, WARN_LIMIT, tooLargeReason } from '../engine/ffmpeg.js';
 import { extensionOf, formatBytes, withExtension } from '../utils/format.js';
 
+export { cancelMedia } from '../engine/ffmpeg.js';
+
 const VIDEO_EXTS = ['mp4', 'mov', 'webm', 'mkv', 'avi', 'm4v'];
 
 export const PRESETS = {

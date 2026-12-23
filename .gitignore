@@ -4,3 +4,15 @@ dist2/
 .vercel/
 .DS_Store
 *.local
+
+# Video de presentación (video/): el código va al repo; dependencias y
+# renders no (los MP4 pesan decenas de MB y se regeneran con `npm run render`).
+video/node_modules/
+video/out/
+
+# Claves y secretos: nunca al repositorio (hoy el proyecto no usa ninguno).
+.env
+.env.*
+!.env.example
+*.pem
+*.key

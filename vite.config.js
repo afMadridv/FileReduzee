@@ -1,6 +1,21 @@
+import { readFileSync } from 'node:fs';
 import { defineConfig } from 'vite';
 
+// Las mismas cabeceras de seguridad que Vercel pone en producción
+// (vercel.json), también en `npm run preview`: la política se prueba antes de
+// desplegar y no hay dos copias que mantener. upgrade-insecure-requests se
+// saca sólo acá: en http://localhost mandaría todo a https y nada cargaría.
+const vercel = JSON.parse(readFileSync(new URL('./vercel.json', import.meta.url), 'utf8'));
+const securityHeaders = Object.fromEntries(
+  vercel.headers
+    .find((rule) => rule.source === '/(.*)')
+    .headers.map(({ key, value }) => [key, key === 'Content-Security-Policy' ? value.replace(/;\s*upgrade-insecure-requests/, '') : value]),
+);
+
 export default defineConfig({
+  preview: {
+    headers: securityHeaders,
+  },
   optimizeDeps: {
     // @ffmpeg/ffmpeg arranca su worker con
     //   new Worker(new URL('./worker.js', import.meta.url), { type: 'module' })
@@ -18,6 +33,7 @@ export default defineConfig({
       'pdfmake/build/vfs_fonts',
       'html-to-pdfmake',
       'docx',
+      'dompurify',
       'marked',
       'turndown',
       'turndown-plugin-gfm',

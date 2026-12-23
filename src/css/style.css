@@ -2,6 +2,15 @@
    El canvas exporta estilos inline; acá van como clases para que la lógica en
    src/js/ no dependa del CSS y el próximo rediseño no tenga que tocarla. */
 
+/* Fuentes servidas desde el propio sitio, no desde Google Fonts: la página
+   no le avisa a nadie más que alguien la abrió, y la política de seguridad
+   puede limitarse a 'self'. Sólo el subconjunto latino, que cubre español. */
+@import '@fontsource/inter/latin-400.css';
+@import '@fontsource/inter/latin-500.css';
+@import '@fontsource/inter/latin-600.css';
+@import '@fontsource/jetbrains-mono/latin-400.css';
+@import '@fontsource/jetbrains-mono/latin-500.css';
+
 :root {
   /* Tokens del sistema Nocturne */
   --color-page: #0e1018;
@@ -17,8 +26,8 @@
   --color-neutral-300: #cfd3e5;
   --color-neutral-400: #b2b6ca;
   --color-neutral-500: #9397ab;
-  --color-neutral-600: #75798c;
-  --color-neutral-700: #595d6c;
+  --color-neutral-600: #8b8fa3; /* 5.9:1 sobre el fondo */
+  --color-neutral-700: #7f8397; /* 5:1: el más oscuro que lleva texto */
 
   --font-body: 'Inter', system-ui, -apple-system, sans-serif;
   --font-heading: 'Inter', system-ui, -apple-system, sans-serif;
@@ -113,6 +122,20 @@ body {
   100% { transform: translateX(400%); }
 }
 
+.panels {
+  flex: 1;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 /* --- Estructura --------------------------------------------------------- */
 
 .shell {
@@ -145,7 +168,7 @@ body {
 .rail-code {
   writing-mode: vertical-rl;
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 11px;
 }
 
 .rail-label {
@@ -189,7 +212,7 @@ body {
 
 .brand-version {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 11px;
   letter-spacing: 0.2em;
   text-transform: uppercase;
   color: var(--color-neutral-600);
@@ -213,7 +236,7 @@ body {
   padding: 15px 36px;
   border-top: 1px solid var(--line-mid);
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 11px;
   letter-spacing: 0.18em;
   text-transform: uppercase;
   color: var(--color-neutral-600);
@@ -291,12 +314,12 @@ body {
 }
 
 .hero-title-soft {
-  color: var(--color-neutral-700);
+  color: #595d6c; /* decorativo y enorme: 3:1 alcanza */
 }
 
 .eyebrow {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 11px;
   letter-spacing: 0.26em;
   text-transform: uppercase;
   color: var(--color-neutral-600);
@@ -480,10 +503,26 @@ body {
 
 .preset-label {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 11px;
   letter-spacing: 0.18em;
   text-transform: uppercase;
   color: var(--color-neutral-700);
+}
+
+.check {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: var(--color-neutral-400);
+  cursor: pointer;
+}
+
+.check input {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--color-accent);
 }
 
 .preset-group {
@@ -610,13 +649,21 @@ body {
 
 .queue-reason {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 11px;
   line-height: 1.5;
   color: var(--color-neutral-600);
   white-space: normal;
 }
 
 /* --- Cola de conversión -------------------------------------------------- */
+
+.queue-row.compress-row {
+  grid-template-columns: 56px minmax(0, 1fr) 80px 170px;
+}
+
+.queue-row.is-failed .queue-reason {
+  color: var(--color-neutral-300);
+}
 
 .queue-row.convert-row {
   grid-template-columns: 56px minmax(0, 1fr) 210px 80px 170px;
@@ -630,7 +677,7 @@ body {
 
 .convert-pick-label {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 11px;
   letter-spacing: 0.18em;
   text-transform: uppercase;
   color: var(--color-neutral-700);
@@ -725,6 +772,20 @@ body {
   gap: 10px;
 }
 
+.output-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.output-total {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--color-accent-300);
+}
+
 .output-panel {
   border: 1px solid rgba(233, 233, 237, 0.12);
   border-radius: var(--radius-sm);
@@ -741,7 +802,7 @@ body {
 
 .output-table th {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 11px;
   letter-spacing: 0.18em;
   text-transform: uppercase;
   color: var(--color-neutral-500);
@@ -781,7 +842,7 @@ body {
   display: block;
   margin-top: 5px;
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 11px;
   line-height: 1.5;
   color: var(--color-neutral-600);
   max-width: 60ch;
@@ -797,16 +858,6 @@ body {
   gap: 6px;
   align-items: center;
   justify-content: flex-end;
-}
-
-.output-empty {
-  margin: 0;
-  padding: 22px 14px;
-  font-family: var(--font-mono);
-  font-size: 11px;
-  letter-spacing: 0.18em;
-  text-transform: uppercase;
-  color: var(--color-neutral-700);
 }
 
 .output-actions {
@@ -867,11 +918,15 @@ body {
 
 .btn-micro {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 11px;
   letter-spacing: 0.18em;
   text-transform: uppercase;
   color: var(--color-neutral-500);
   padding: 3px 8px;
+}
+
+.btn-primary.btn-micro {
+  color: var(--color-accent-300);
 }
 
 .btn[disabled] {
@@ -911,17 +966,39 @@ body {
   .hero { flex-direction: column; align-items: flex-start; gap: 16px; }
   .hero-title { font-size: 54px; }
   .intake { grid-template-columns: 1fr; }
-  .dropzone { flex-direction: column; align-items: flex-start; padding: 28px 22px; min-height: 0; }
-  .dropzone-title { font-size: 27px; white-space: normal; }
-  .dropzone-copy { width: 100%; }
+  .dropzone { padding: 24px 20px; min-height: 0; gap: 16px; }
+  .dropzone-icon { width: 52px; height: 52px; }
+  .dropzone-title { font-size: 25px; white-space: normal; }
+  .dropzone-copy { flex: 1; }
   .dropzone-formats { white-space: normal; line-height: 1.7; }
-  .queue-row { grid-template-columns: 44px 1fr 74px; row-gap: 8px; }
-  .queue-row .queue-num { grid-column: 2 / 4; }
-  .queue-row.convert-row { grid-template-columns: 44px 1fr; }
+  .queue-row.convert-row,
+  .queue-row.compress-row { grid-template-columns: 44px minmax(0, 1fr); row-gap: 8px; }
+  .compress-row > .queue-num,
+  .compress-row > .convert-actions { grid-column: 2; text-align: left; }
+  .queue-head { flex-wrap: wrap; }
+  /* Objetivos táctiles cómodos. */
+  .btn-micro, .btn-row, .tab, .convert-select { min-height: 40px; }
+  .btn-micro, .btn-row { padding-inline: 12px; }
+  /* La tabla de salida no entra a lo ancho: cada resultado es un bloque. */
+  .output-table:not(.formats-table) thead { display: none; }
+  .output-table:not(.formats-table) tr { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 14px; border-bottom: 1px solid var(--line-soft); }
+  .output-table:not(.formats-table) td { padding: 0; border: 0; }
+  .output-table:not(.formats-table) td:first-child,
+  .output-table:not(.formats-table) td:last-child { flex: 1 0 100%; }
+  .output-table .row-actions { justify-content: flex-start; }
+  .output-before::after { content: " →"; }
   .queue-row.convert-row > .convert-pick,
   .queue-row.convert-row > .queue-num,
   .queue-row.convert-row > .convert-actions { grid-column: 2 / 3; }
   .queue-row.convert-row > .queue-num { text-align: left; }
   .convert-actions { justify-content: flex-start; }
   .topbar { flex-wrap: wrap; }
+}
+
+/* En una pantalla táctil no se arrastra nada: se toca para elegir. */
+.for-touch { display: none; }
+
+@media (hover: none) and (pointer: coarse) {
+  .for-touch { display: inline; }
+  .for-mouse { display: none; }
 }

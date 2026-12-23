@@ -2,8 +2,11 @@
 // Esta capa es liviana a propósito; cada conversor (y su librería) se carga
 // recién cuando hace falta.
 
-import { describe, formatTable, labelFor } from './registry.js';
-import { formatBytes, triggerDownload } from '../utils/format.js';
+import { ACCEPT, describe, formatTable, labelFor } from './registry.js';
+import { downloadAll, formatBytes, triggerDownload } from '../utils/format.js';
+import { checkFile } from '../utils/guard.js';
+import { setupIntake } from '../utils/intake.js';
+import { announce, busy } from '../utils/session.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -15,7 +18,7 @@ const queueCount = $('cvQueueCount');
 const convertAllBtn = $('cvConvertAllBtn');
 const clearBtn = $('cvClearBtn');
 const outputBody = $('cvOutputBody');
-const outputEmpty = $('cvOutputEmpty');
+const outputSection = $('cvOutput');
 const downloadAllBtn = $('cvDownloadAllBtn');
 const deleteAllBtn = $('cvDeleteAllBtn');
 const lastFrom = $('cvLastFrom');
@@ -32,24 +35,12 @@ let draining = false;
 
 /* --- Entrada -------------------------------------------------------------- */
 
-dropzone.addEventListener('click', () => fileInput.click());
-dropzone.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter' || e.key === ' ') {
-    e.preventDefault();
-    fileInput.click();
-  }
-});
-fileInput.addEventListener('change', (e) => {
-  addFiles(e.target.files);
-  fileInput.value = '';
-});
-['dragover', 'dragleave', 'drop'].forEach((evt) => dropzone.addEventListener(evt, (e) => e.preventDefault()));
-dropzone.addEventListener('dragover', () => dropzone.classList.add('is-dragging'));
-dropzone.addEventListener('dragleave', () => dropzone.classList.remove('is-dragging'));
-dropzone.addEventListener('drop', (e) => {
-  dropzone.classList.remove('is-dragging');
-  addFiles(e.dataTransfer.files);
-});
+// El selector de archivos ya ofrece sólo lo que se puede convertir. Arrastrar
+// sigue aceptando cualquier cosa: lo que no sirve queda en la lista con el
+// motivo.
+fileInput.accept = ACCEPT;
+
+setupIntake({ dropzone, input: fileInput, onFiles: addFiles });
 
 function addFiles(list) {
   Array.from(list || []).forEach((file) => {
@@ -78,7 +69,14 @@ clearBtn.addEventListener('click', () => {
   render();
 });
 
-downloadAllBtn.addEventListener('click', () => outputs.forEach((o) => triggerDownload(o.blob, o.filename)));
+downloadAllBtn.addEventListener('click', async () => {
+  downloadAllBtn.disabled = true;
+  try {
+    await downloadAll(outputs, 'filereduzee-convertidos.zip');
+  } finally {
+    render();
+  }
+});
 deleteAllBtn.addEventListener('click', () => {
   outputs.length = 0;
   render();
@@ -97,8 +95,14 @@ async function convert(entry, onProgress) {
   const { file, target } = entry;
   const { ext, family } = entry.info;
 
+  // Antes de tocar nada: tamaño, contenido real, bombas de descompresión y de
+  // píxeles (utils/guard.js). Audio y vídeo tienen su control en el motor.
+  if (family !== 'video' && family !== 'audio') await checkFile(file, ext, family);
+
   if (family === 'video' || family === 'audio' || (ext === 'gif' && (target === 'mp4' || target === 'webm'))) {
-    const { convertMedia } = await import('./media.js');
+    const { convertMedia, cancelMedia } = await import('./media.js');
+    entry.cancel = cancelMedia;
+    render();
     return convertMedia(file, target, onProgress);
   }
 
@@ -139,7 +143,7 @@ async function convert(entry, onProgress) {
 function friendly(err, ext) {
   const msg = err?.message || String(err ?? 'error desconocido');
   if (/password|encrypt/i.test(msg) || err?.name === 'PasswordException') {
-    return 'el archivo está protegido con contraseña; quitásela antes de convertirlo.';
+    return 'el archivo está protegido con contraseña; quítasela antes de convertirlo.';
   }
   if (/central directory|zip file|corrupted zip|end of data|invalid zip/i.test(msg)) {
     return `el archivo está dañado o no es un .${ext} de verdad (quizás le cambiaron la extensión).`;
@@ -156,6 +160,7 @@ function friendly(err, ext) {
 async function drain() {
   if (draining) return;
   draining = true;
+  busy(true);
   try {
     for (;;) {
       const entry = entries.find((e) => e.status === 'pending');
@@ -193,13 +198,16 @@ async function drain() {
         }
       } catch (err) {
         entry.status = 'failed';
-        entry.reason = `No se pudo convertir: ${friendly(err, entry.info.ext)}`;
-        console.error(err);
+        entry.reason = err.cancelled ? 'Cancelado.' : `No se pudo convertir: ${friendly(err, entry.info.ext)}`;
+        if (!err.cancelled) console.error(err);
       }
+      entry.cancel = null;
+      announce(`${entry.file.name}: ${entry.status === 'done' ? `listo, ${labelFor(entry.info.ext, entry.target)}` : entry.reason}`);
       render();
     }
   } finally {
     draining = false;
+    busy(false);
   }
 }
 
@@ -297,12 +305,17 @@ function renderQueue() {
       go.addEventListener('click', () => enqueue(entry));
       actions.append(go);
     }
-    const remove = el('button', 'btn btn-ghost btn-micro btn-muted', 'Quitar');
+    const canCancel = entry.status === 'processing' && entry.cancel;
+    const remove = el('button', 'btn btn-ghost btn-micro btn-muted', canCancel ? 'Cancelar' : 'Quitar');
     remove.type = 'button';
     remove.dataset.role = 'remove';
-    remove.disabled = entry.status === 'processing';
-    remove.setAttribute('aria-label', `Quitar ${entry.file.name} de la cola`);
+    remove.disabled = entry.status === 'processing' && !canCancel;
+    remove.setAttribute('aria-label', canCancel ? `Cancelar ${entry.file.name}` : `Quitar ${entry.file.name} de la cola`);
     remove.addEventListener('click', () => {
+      if (entry.status === 'processing') {
+        entry.cancel?.();
+        return;
+      }
       const i = entries.indexOf(entry);
       if (i > -1) entries.splice(i, 1);
       render();
@@ -342,7 +355,8 @@ function updateProgress(entry) {
 }
 
 function renderOutput() {
-  outputEmpty.hidden = outputs.length > 0;
+  outputSection.hidden = outputs.length === 0;
+  downloadAllBtn.textContent = outputs.length > 1 ? 'Descargar todo (.zip)' : 'Descargar';
   downloadAllBtn.disabled = outputs.length === 0;
   deleteAllBtn.disabled = outputs.length === 0;
   outputBody.replaceChildren();
@@ -356,9 +370,12 @@ function renderOutput() {
     const conv = el('td', 'num output-delta', `${o.from.toUpperCase()} → ${o.to.toUpperCase()}`);
     const size = el('td', 'num output-after', formatBytes(o.blob.size));
 
-    const actions = el('td', 'num row-actions');
+    const actions = el('td', 'num');
+    const group = el('div', 'row-actions');
+    actions.append(group);
     const down = el('button', 'btn btn-ghost btn-row', 'Bajar');
     down.type = 'button';
+    down.setAttribute('aria-label', `Descargar ${o.filename}`);
     down.addEventListener('click', () => triggerDownload(o.blob, o.filename));
     const rm = el('button', 'btn btn-ghost btn-row btn-muted', 'Quitar');
     rm.type = 'button';
@@ -367,7 +384,7 @@ function renderOutput() {
       outputs.splice(outputs.indexOf(o), 1);
       render();
     });
-    actions.append(down, rm);
+    group.append(down, rm);
 
     tr.append(name, conv, size, actions);
     outputBody.append(tr);

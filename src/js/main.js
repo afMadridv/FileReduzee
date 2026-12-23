@@ -1,42 +1,41 @@
-import { compressImage } from './compressors/image.js';
-import { compressDocument } from './compressors/document.js';
-import { compressGeneric } from './compressors/generic.js';
-import { compressMedia } from './compressors/media.js';
-import { formatBytes, extensionOf, triggerDownload } from './utils/format.js';
+import { downloadAll, extensionOf, formatBytes, triggerDownload } from './utils/format.js';
+import { checkFile } from './utils/guard.js';
+import { setupIntake } from './utils/intake.js';
+import { announce, busy } from './utils/session.js';
 import './tabs.js';
 import './convert/index.js';
 
-const dropzone = document.getElementById('dropzone');
-const fileInput = document.getElementById('fileInput');
+// Los compresores (y sus librerías) se cargan recién con el primer archivo que
+// los necesita: abrir la página no descarga nada de eso.
 
-const queueList = document.getElementById('queueList');
-const queueEmpty = document.getElementById('queueEmpty');
-const queueCount = document.getElementById('queueCount');
-const clearBtn = document.getElementById('clearBtn');
+const $ = (id) => document.getElementById(id);
 
-const outputBody = document.getElementById('outputBody');
-const outputEmpty = document.getElementById('outputEmpty');
-const downloadAllBtn = document.getElementById('downloadAllBtn');
-const deleteAllBtn = document.getElementById('deleteAllBtn');
-
-const lastDelta = document.getElementById('lastDelta');
-const lastBefore = document.getElementById('lastBefore');
-const lastAfter = document.getElementById('lastAfter');
-
-const presetGroup = document.getElementById('presetGroup');
+const queueList = $('queueList');
+const queueEmpty = $('queueEmpty');
+const queueCount = $('queueCount');
+const clearBtn = $('clearBtn');
+const output = $('output');
+const outputBody = $('outputBody');
+const outputTotal = $('outputTotal');
+const downloadAllBtn = $('downloadAllBtn');
+const deleteAllBtn = $('deleteAllBtn');
+const lastDelta = $('lastDelta');
+const lastBefore = $('lastBefore');
+const lastAfter = $('lastAfter');
+const lastUnit = $('lastUnit');
+const presetGroup = $('presetGroup');
+const keepFormat = $('keepFormat');
 
 const IMAGE_EXTS = ['png', 'jpg', 'jpeg', 'webp'];
-const PDF_EXTS = ['pdf'];
 const MEDIA_EXTS = ['mp3', 'wav', 'm4a', 'aac', 'ogg', 'flac', 'mp4', 'mov', 'webm', 'mkv', 'avi', 'm4v'];
-const NO_FREE_ENCODER_EXTS = ['rar'];
+const OFFICE_EXTS = ['docx', 'docm', 'pptx', 'pptm', 'xlsx', 'xlsm', 'odt', 'odp', 'ods', 'epub'];
+const ARCHIVE_EXTS = ['zip', 'rar', '7z', 'gz', 'tgz', 'bz2', 'xz'];
 
-// Cada entrada: { id, file, ext, status, result?, reason?, percent?, stage? }
+// Cada entrada: { id, file, ext, status, result?, reason?, percent?, stage?, cancel? }
 // status: 'pending' | 'processing' | 'done' | 'failed'
 const entries = [];
 let nextId = 0;
 let draining = false;
-
-// Sólo lo usa audio/vídeo; el resto de formatos no tiene esta perilla.
 let preset = 'agresivo';
 
 presetGroup.addEventListener('click', (e) => {
@@ -52,63 +51,29 @@ presetGroup.addEventListener('click', (e) => {
 
 /* --- Entrada de archivos ------------------------------------------------ */
 
-dropzone.addEventListener('click', () => fileInput.click());
-dropzone.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter' || e.key === ' ') {
-    e.preventDefault();
-    fileInput.click();
+setupIntake({ dropzone: $('dropzone'), input: $('fileInput'), onFiles: addFiles });
+
+// "Vaciar" limpia la cola y "Borrar todo" los resultados. Lo que está en el
+// compresor en ese momento se queda: tiene su propio botón de cancelar.
+function drop(test) {
+  for (let i = entries.length - 1; i >= 0; i--) if (test(entries[i])) entries.splice(i, 1);
+  render();
+}
+clearBtn.addEventListener('click', () => drop((e) => e.status === 'pending' || e.status === 'failed'));
+deleteAllBtn.addEventListener('click', () => drop((e) => e.status === 'done'));
+
+downloadAllBtn.addEventListener('click', async () => {
+  downloadAllBtn.disabled = true;
+  try {
+    await downloadAll(entries.filter((e) => e.status === 'done').map((e) => e.result), 'filereduzee.zip');
+  } finally {
+    render();
   }
 });
 
-fileInput.addEventListener('change', (e) => {
-  addFiles(e.target.files);
-  fileInput.value = '';
-});
-
-['dragover', 'dragleave', 'drop'].forEach((evt) => {
-  dropzone.addEventListener(evt, (e) => e.preventDefault());
-});
-dropzone.addEventListener('dragover', () => dropzone.classList.add('is-dragging'));
-dropzone.addEventListener('dragleave', () => dropzone.classList.remove('is-dragging'));
-dropzone.addEventListener('drop', (e) => {
-  dropzone.classList.remove('is-dragging');
-  addFiles(e.dataTransfer.files);
-});
-
-// Lo que ya está en el compresor termina igual; esto limpia lo que se muestra.
-function clearAll() {
-  entries.length = 0;
-  render();
-}
-
-function removeEntry(entry) {
-  const i = entries.indexOf(entry);
-  if (i > -1) entries.splice(i, 1);
-  render();
-}
-
-clearBtn.addEventListener('click', clearAll);
-deleteAllBtn.addEventListener('click', clearAll);
-
-downloadAllBtn.addEventListener('click', () => {
-  entries.filter((e) => e.status === 'done').forEach((e) => {
-    triggerDownload(e.result.blob, e.result.filename);
-  });
-});
-
-function addFiles(fileList) {
-  const files = Array.from(fileList || []);
+function addFiles(files) {
   if (files.length === 0) return;
-
-  files.forEach((file) => {
-    entries.push({
-      id: `f${nextId++}`,
-      file,
-      ext: extensionOf(file.name),
-      status: 'pending',
-    });
-  });
-
+  files.forEach((file) => entries.push({ id: `f${nextId++}`, file, ext: extensionOf(file.name), status: 'pending' }));
   render();
   drain();
 }
@@ -120,77 +85,108 @@ function addFiles(fileList) {
 async function drain() {
   if (draining) return;
   draining = true;
-
+  busy(true);
   try {
     for (;;) {
       const entry = entries.find((e) => e.status === 'pending');
       if (!entry) break;
-
-      entry.status = 'processing';
-      entry.percent = null;
-      entry.stage = null;
-      render();
-
-      try {
-        const result = await routeFile(entry.file, ({ percent, stage }) => {
-          entry.percent = percent;
-          entry.stage = stage;
-          renderQueue();
-        });
-        if (result.skipped) {
-          entry.status = 'failed';
-          entry.reason = result.skipped;
-        } else {
-          entry.status = 'done';
-          // Una "compresión" que engorda el archivo no sirve de nada: pasa con
-          // lo que ya viene comprimido (zip, docx, jpg apretado). En ese caso
-          // se devuelve el original intacto en vez del resultado más grande.
-          entry.result = result.blob.size < entry.file.size
-            ? result
-            : {
-                blob: entry.file,
-                filename: entry.file.name,
-                note: 'Ya estaba en su mínimo: toda recodificación lo dejaba más grande, así que se devuelve el original sin tocar.',
-              };
-        }
-      } catch (err) {
-        entry.status = 'failed';
-        entry.reason = `No se pudo procesar: ${err.message}`;
-        console.error(err);
-      }
-
-      render();
+      await process(entry);
     }
   } finally {
     draining = false;
+    busy(false);
   }
 }
 
-async function routeFile(file, onProgress) {
-  const ext = extensionOf(file.name);
+async function process(entry) {
+  Object.assign(entry, { status: 'processing', percent: null, stage: null, reason: null });
+  render();
+  try {
+    const result = await routeFile(entry, ({ percent, stage }) => {
+      entry.percent = percent;
+      entry.stage = stage;
+      updateProgress(entry);
+    });
+    if (result.skipped) {
+      Object.assign(entry, { status: 'failed', reason: result.skipped, final: true });
+    } else {
+      entry.status = 'done';
+      // Una "compresión" que engorda el archivo no sirve de nada: pasa con lo
+      // que ya viene comprimido. En ese caso se devuelve el original intacto.
+      entry.result = result.blob.size < entry.file.size
+        ? result
+        : {
+            blob: entry.file,
+            filename: entry.file.name,
+            note: 'Ya estaba en su mínimo: cualquier otra versión pesaba más, así que se devuelve el original sin tocar.',
+          };
+    }
+  } catch (err) {
+    entry.status = 'failed';
+    entry.reason = err.cancelled ? 'Cancelado.' : `No se pudo comprimir: ${err.message}`;
+    if (!err.cancelled) console.error(err);
+  }
+  entry.cancel = null;
+  announce(entry.status === 'done'
+    ? `${entry.file.name}: ${deltaLabel(entry.file.size, entry.result.blob.size)}`
+    : `${entry.file.name}: ${entry.reason}`);
+  render();
+}
 
-  if (IMAGE_EXTS.includes(ext)) return compressImage(file);
-  if (PDF_EXTS.includes(ext)) return compressDocument(file);
-  if (MEDIA_EXTS.includes(ext)) return compressMedia(file, onProgress, preset);
+async function routeFile(entry, onProgress) {
+  const { file, ext } = entry;
+  const options = { level: preset, keepFormat: keepFormat.checked };
 
-  if (NO_FREE_ENCODER_EXTS.includes(ext)) {
-    return {
-      skipped: '.rar no se puede crear sin la herramienta con licencia de WinRAR — no existe códec libre para eso.',
-    };
+  // Antes de tocar nada: tamaño, contenido real y dimensiones (utils/guard.js).
+  // Audio y vídeo tienen su propio control en el motor de ffmpeg.
+  if (IMAGE_EXTS.includes(ext)) {
+    await checkFile(file, ext, 'image');
+    return (await import('./compressors/image.js')).compressImage(file, options);
+  }
+  if (ext === 'pdf') {
+    await checkFile(file, ext, 'pdf');
+    return (await import('./compressors/document.js')).compressDocument(file, options, onProgress);
+  }
+  if (OFFICE_EXTS.includes(ext)) {
+    await checkFile(file, ext, 'document');
+    return (await import('./compressors/office.js')).compressOffice(file, options, onProgress);
+  }
+  if (MEDIA_EXTS.includes(ext)) {
+    const { compressMedia, cancelMedia } = await import('./compressors/media.js');
+    entry.cancel = cancelMedia;
+    render();
+    return compressMedia(file, onProgress, preset);
+  }
+  if (ARCHIVE_EXTS.includes(ext)) {
+    return { skipped: `Un .${ext} ya está comprimido: volver a comprimirlo no lo achica. Sácale los archivos y suéltalos acá por separado.` };
   }
 
-  // Cualquier otro tipo (zip, docx, txt, csv, lo que sea): respaldo genérico.
-  return compressGeneric(file);
+  await checkFile(file, null, 'other');
+  return (await import('./compressors/generic.js')).compressGeneric(file);
 }
 
 /* --- Render ------------------------------------------------------------- */
 
+function el(tag, className, text) {
+  const n = document.createElement(tag);
+  if (className) n.className = className;
+  if (text != null) n.textContent = text;
+  return n;
+}
+
+function button(label, className, title, onClick) {
+  const b = el('button', `btn btn-ghost ${className}`, label);
+  b.type = 'button';
+  b.setAttribute('aria-label', title);
+  b.addEventListener('click', onClick);
+  return b;
+}
+
 function deltaLabel(before, after) {
-  if (before <= 0) return 'sin cambio';
-  const pct = Math.round((1 - after / before) * 100);
+  // Nunca "100 %": siempre queda algo.
+  const pct = before > 0 ? Math.min(99, Math.round((1 - after / before) * 100)) : 0;
   if (pct > 0) return `−${pct}%`;
-  if (pct < 0) return `+${Math.abs(pct)}%`;
-  return 'sin cambio';
+  return after < before ? '−<1%' : 'sin cambio';
 }
 
 function render() {
@@ -200,151 +196,104 @@ function render() {
 }
 
 function renderQueue() {
-  queueCount.textContent = `${entries.length} ${entries.length === 1 ? 'archivo' : 'archivos'}`;
-  queueEmpty.hidden = entries.length > 0;
-  queueList.replaceChildren();
+  // Lo terminado vive en "Salida"; acá queda sólo lo que falta o falló.
+  const queue = entries.filter((e) => e.status !== 'done');
+  queueCount.textContent = `${queue.length} ${queue.length === 1 ? 'archivo' : 'archivos'}`;
+  queueEmpty.hidden = queue.length > 0;
+  clearBtn.disabled = !queue.some((e) => e.status !== 'processing');
+  queueList.replaceChildren(...queue.map(queueRow));
+}
 
-  entries.forEach((entry) => {
-    const row = document.createElement('li');
-    row.className = `queue-row is-${entry.status}`;
+function queueRow(entry) {
+  const row = el('li', `queue-row compress-row is-${entry.status}`);
+  row.dataset.entry = entry.id;
 
-    const ext = document.createElement('span');
-    ext.className = 'queue-ext';
-    ext.textContent = entry.ext || 'bin';
+  const main = el('div', 'queue-main');
+  const bar = el('div', 'queue-bar');
+  bar.append(el('span', 'queue-bar-fill'));
+  main.append(el('span', 'queue-name', entry.file.name), bar, el('span', 'queue-reason'));
 
-    const main = document.createElement('div');
-    main.className = 'queue-main';
+  const actions = el('div', 'convert-actions');
+  const { name } = entry.file;
+  if (entry.status === 'failed' && !entry.final) {
+    actions.append(button('Reintentar', 'btn-micro', `Reintentar ${name}`, () => {
+      entry.status = 'pending';
+      render();
+      drain();
+    }));
+  }
+  if (entry.status === 'processing') {
+    if (entry.cancel) actions.append(button('Cancelar', 'btn-micro btn-muted', `Cancelar ${name}`, () => entry.cancel?.()));
+  } else {
+    actions.append(button('Quitar', 'btn-micro btn-muted', `Quitar ${name} de la cola`, () => drop((e) => e === entry)));
+  }
 
-    const name = document.createElement('span');
-    name.className = 'queue-name';
-    name.textContent = entry.file.name;
+  row.append(el('span', 'queue-ext', entry.ext || 'bin'), main, el('span', 'queue-num', formatBytes(entry.file.size)), actions);
+  paintProgress(row, entry);
+  return row;
+}
 
-    const bar = document.createElement('div');
-    bar.className = 'queue-bar';
-    const fill = document.createElement('span');
-    fill.className = 'queue-bar-fill';
-    // Sólo ffmpeg.wasm reporta progreso real. Cuando lo hay, la barra deja de
-    // ser indeterminada y marca el porcentaje de verdad.
-    if (entry.status === 'processing' && typeof entry.percent === 'number') {
-      row.classList.add('has-progress');
-      fill.style.width = `${entry.percent}%`;
-    }
-    bar.appendChild(fill);
+// El progreso llega decenas de veces por segundo: se toca sólo la fila que
+// avanza, sin reconstruir la lista.
+function updateProgress(entry) {
+  const row = queueList.querySelector(`[data-entry="${entry.id}"]`);
+  if (row) paintProgress(row, entry);
+}
 
-    main.append(name, bar);
-
-    if (entry.status === 'processing' && entry.stage) {
-      const stage = document.createElement('span');
-      stage.className = 'queue-reason';
-      stage.textContent = entry.stage;
-      main.appendChild(stage);
-    }
-
-    if (entry.status === 'failed') {
-      const reason = document.createElement('span');
-      reason.className = 'queue-reason';
-      reason.textContent = entry.reason;
-      main.appendChild(reason);
-    }
-
-    const before = document.createElement('span');
-    before.className = 'queue-num';
-    before.textContent = formatBytes(entry.file.size);
-
-    const after = document.createElement('span');
-    after.className = 'queue-num queue-after';
-    after.textContent = entry.status === 'done' ? formatBytes(entry.result.blob.size) : '—';
-
-    const delta = document.createElement('span');
-    delta.className = 'queue-delta';
-    delta.textContent = entry.status === 'done'
-      ? deltaLabel(entry.file.size, entry.result.blob.size)
-      : entry.status === 'processing'
-        ? (typeof entry.percent === 'number' ? `${Math.round(entry.percent)}%` : '···')
-        : '—';
-
-    row.append(ext, main, before, after, delta);
-    queueList.appendChild(row);
-  });
+function paintProgress(row, entry) {
+  const real = entry.status === 'processing' && typeof entry.percent === 'number';
+  row.classList.toggle('has-progress', real);
+  row.querySelector('.queue-bar-fill').style.width = real ? `${entry.percent}%` : '';
+  const line = row.querySelector('.queue-reason');
+  const stage = entry.stage ?? 'Comprimiendo…';
+  line.textContent = entry.status === 'pending' ? 'En cola…'
+    : entry.status === 'failed' ? entry.reason
+      : real ? `${stage} ${Math.round(entry.percent)}%` : stage;
 }
 
 function renderOutput() {
   const done = entries.filter((e) => e.status === 'done');
-
-  outputEmpty.hidden = done.length > 0;
+  output.hidden = done.length === 0;
   downloadAllBtn.disabled = done.length === 0;
-  deleteAllBtn.disabled = entries.length === 0;
-  outputBody.replaceChildren();
+  downloadAllBtn.textContent = done.length > 1 ? 'Descargar todo (.zip)' : 'Descargar';
 
-  done.forEach((entry) => {
-    const before = entry.file.size;
-    const after = entry.result.blob.size;
+  const before = done.reduce((s, e) => s + e.file.size, 0);
+  const after = done.reduce((s, e) => s + e.result.blob.size, 0);
+  outputTotal.textContent = done.length > 1 ? `Total: ${formatBytes(before)} → ${formatBytes(after)} (${deltaLabel(before, after)})` : '';
 
-    const tr = document.createElement('tr');
-
-    const tdName = document.createElement('td');
-    const name = document.createElement('span');
-    name.className = 'output-name';
-    name.textContent = entry.file.name;
-    const note = document.createElement('span');
-    note.className = 'output-note';
-    note.textContent = entry.result.note;
-    tdName.append(name, note);
-
-    const tdBefore = document.createElement('td');
-    tdBefore.className = 'num output-before';
-    tdBefore.textContent = formatBytes(before);
-
-    const tdAfter = document.createElement('td');
-    tdAfter.className = 'num output-after';
-    tdAfter.textContent = formatBytes(after);
-
-    const tdDelta = document.createElement('td');
-    const label = deltaLabel(before, after);
-    tdDelta.className = label.startsWith('−') ? 'num output-delta' : 'num output-delta is-flat';
-    tdDelta.textContent = label;
-
-    const tdActions = document.createElement('td');
-    tdActions.className = 'num row-actions';
-
-    const downloadBtn = document.createElement('button');
-    downloadBtn.type = 'button';
-    downloadBtn.className = 'btn btn-ghost btn-row';
-    downloadBtn.textContent = 'Bajar';
-    downloadBtn.addEventListener('click', () => triggerDownload(entry.result.blob, entry.result.filename));
-
-    const removeBtn = document.createElement('button');
-    removeBtn.type = 'button';
-    removeBtn.className = 'btn btn-ghost btn-row btn-muted';
-    removeBtn.textContent = 'Quitar';
-    removeBtn.setAttribute('aria-label', `Quitar ${entry.file.name} de la lista`);
-    removeBtn.addEventListener('click', () => removeEntry(entry));
-
-    tdActions.append(downloadBtn, removeBtn);
-
-    tr.append(tdName, tdBefore, tdAfter, tdDelta, tdActions);
-    outputBody.appendChild(tr);
-  });
+  outputBody.replaceChildren(...done.map((entry) => {
+    const { file, result } = entry;
+    const label = deltaLabel(file.size, result.blob.size);
+    const tr = el('tr');
+    const name = el('td');
+    name.append(el('span', 'output-name', result.filename), el('span', 'output-note', result.note));
+    const actions = el('td', 'num');
+    const group = el('div', 'row-actions');
+    group.append(
+      button('Bajar', 'btn-row', `Descargar ${result.filename}`, () => triggerDownload(result.blob, result.filename)),
+      button('Quitar', 'btn-row btn-muted', `Quitar ${result.filename} de la lista`, () => drop((e) => e === entry)),
+    );
+    actions.append(group);
+    tr.append(
+      name,
+      el('td', 'num output-before', formatBytes(file.size)),
+      el('td', 'num output-after', formatBytes(result.blob.size)),
+      el('td', `num output-delta${label.startsWith('−') ? '' : ' is-flat'}`, label),
+      actions,
+    );
+    return tr;
+  }));
 }
 
 function renderLastPass() {
-  const done = entries.filter((e) => e.status === 'done');
-  const last = done[done.length - 1];
-
-  if (!last) {
-    lastDelta.textContent = '—';
-    lastBefore.textContent = '—';
-    lastAfter.textContent = '—';
-    return;
-  }
-
-  const before = last.file.size;
-  const after = last.result.blob.size;
-  const pct = before > 0 ? Math.round((1 - after / before) * 100) : 0;
-
-  lastDelta.textContent = pct > 0 ? `−${pct}` : String(pct);
-  lastBefore.textContent = formatBytes(before);
-  lastAfter.textContent = formatBytes(after);
+  const last = entries.filter((e) => e.status === 'done').pop();
+  const before = last?.file.size;
+  const after = last?.result.blob.size;
+  const pct = before ? Math.min(99, Math.round((1 - after / before) * 100)) : 0;
+  lastDelta.textContent = !last ? '—' : pct > 0 ? `−${pct}` : '0';
+  lastUnit.hidden = !last;
+  lastBefore.textContent = last ? formatBytes(before) : '—';
+  lastAfter.textContent = last ? formatBytes(after) : '—';
 }
 
 render();

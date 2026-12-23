@@ -1,0 +1,22 @@
+# Actualizaciones automáticas de dependencias. Las de seguridad llegan aparte,
+# como alertas de Dependabot (Settings → Code security), sin esperar a esto.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    # Un solo PR por semana con todo lo menor; las versiones mayores se
+    # actualizan a mano, probando las conversiones.
+    groups:
+      dependencias:
+        patterns: ["*"]
+        update-types: [minor, patch]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly

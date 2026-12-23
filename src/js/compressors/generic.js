@@ -1,21 +1,19 @@
-// Compresión SIN pérdida para cualquier archivo, vía gzip (pako).
-// Los bytes se recuperan exactos al descomprimir con cualquier herramienta gzip.
+// Cualquier otro archivo: ZIP, sin pérdida. ZIP y no gzip porque Windows,
+// macOS y los celulares lo abren con doble clic.
 //
-// Honestidad: si el archivo ya viene comprimido (zip, docx, mp3, mp4, jpg...),
-// el ahorro real suele ser mínimo o nulo — la entropía ya está cerca del
-// límite. Esta es la ruta de respaldo cuando no hay una estrategia más
-// específica para el tipo de archivo.
+// Si el archivo ya viene comprimido el ahorro es nulo y main.js devuelve el
+// original.
 
-import pako from 'pako';
+import { zip } from 'fflate';
 
 export async function compressGeneric(file) {
-  const buffer = new Uint8Array(await file.arrayBuffer());
-  const compressed = pako.gzip(buffer, { level: 9 });
-  const blob = new Blob([compressed], { type: 'application/gzip' });
-
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const out = await new Promise((resolve, reject) => {
+    zip({ [file.name]: bytes }, { level: 9 }, (err, data) => (err ? reject(err) : resolve(data)));
+  });
   return {
-    blob,
-    filename: `${file.name}.gz`,
-    note: 'Sin pérdida (gzip). Si el archivo ya estaba comprimido, el ahorro puede ser mínimo o nulo.',
+    blob: new Blob([out], { type: 'application/zip' }),
+    filename: `${file.name}.zip`,
+    note: 'Dentro de un ZIP, sin pérdida: al abrirlo sale el archivo original, idéntico.',
   };
 }

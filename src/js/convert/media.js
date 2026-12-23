@@ -3,6 +3,8 @@
 import { withMediaFile, run, readBlob, probe, HARD_LIMIT, tooLargeReason } from '../engine/ffmpeg.js';
 import { MIME } from './registry.js';
 
+export { cancelMedia } from '../engine/ffmpeg.js';
+
 const VIDEO_TARGETS = new Set(['mp4', 'webm', 'mov', 'mkv', 'gif']);
 
 // Un GIF largo es un desastre: cientos de MB y la pestaña sin memoria.
@@ -91,7 +93,7 @@ export async function convertMedia(file, target, onProgress) {
     const wantsVideo = VIDEO_TARGETS.has(target);
 
     if (wantsVideo && !info.video) {
-      throw new Error('el archivo no tiene pista de vídeo; elegí un formato de audio (MP3, WAV, M4A)');
+      throw new Error('el archivo no tiene pista de vídeo; elige un formato de audio (MP3, WAV, M4A)');
     }
     if (!wantsVideo && !info.audio) {
       throw new Error('el archivo no tiene pista de audio');

@@ -43,3 +43,34 @@ export function triggerDownload(blob, filename) {
   // sobre todo con varias seguidas ("Descargar todo").
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
+
+// "informe.pdf" repetido -> "informe (2).pdf": dentro de un ZIP, dos entradas
+// con el mismo nombre se pisan.
+function uniqueNames(items) {
+  const used = new Set();
+  return items.map(({ filename }) => {
+    let name = filename;
+    for (let n = 2; used.has(name.toLowerCase()); n++) name = withSuffix(filename, ` (${n})`);
+    used.add(name.toLowerCase());
+    return name;
+  });
+}
+
+// Uno se baja suelto; varios, en un solo ZIP (el navegador bloquea o pregunta
+// por cada descarga cuando son muchas). Armar el ZIP duplica todo en memoria,
+// así que arriba de 500 MB van sueltos.
+export async function downloadAll(items, zipName) {
+  const total = items.reduce((s, i) => s + i.blob.size, 0);
+  if (items.length < 2 || total > 500 * 1048576) {
+    items.forEach((i) => triggerDownload(i.blob, i.filename));
+    return;
+  }
+  const { zip } = await import('fflate');
+  const names = uniqueNames(items);
+  const tree = {};
+  for (const [i, item] of items.entries()) tree[names[i]] = new Uint8Array(await item.blob.arrayBuffer());
+  const out = await new Promise((resolve, reject) => {
+    zip(tree, { level: 0 }, (err, data) => (err ? reject(err) : resolve(data)));
+  });
+  triggerDownload(new Blob([out], { type: 'application/zip' }), zipName);
+}

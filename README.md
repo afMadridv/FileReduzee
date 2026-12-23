@@ -27,17 +27,18 @@ desplegarse. Eso definió cada decisión de arquitectura:
   (ffmpeg.wasm, oxipng y sus archivos `.wasm` no se pueden cargar de forma
   confiable sin él).
 
-Versiones fijadas exactas a propósito (`pako` 2.1.0,
-`browser-image-compression` 1.0.13, `pdf-lib` 1.4.0): son las verificadas
-en la fase 0, y no se suben sin una razón concreta.
+Las versiones que fallan en silencio van fijadas exactas (`pdf-lib`, `dompurify`):
+se suben a mano, probando.
 
 ## Qué hace cada formato — honestamente
 
 | Formato | Estrategia | ¿Sin pérdida real? |
 |---|---|---|
-| PNG / JPG / WEBP | Se prueba WebP al 80% y el formato original al 80%; gana el más chico | No — con pérdida, aunque la resolución no se toca |
-| PDF | `pdf-lib`: limpia metadata, reescribe objetos | Sí — contenido visible intacto |
-| ZIP / DOCX / cualquier otro | `pako` (gzip) | Sí, pero el ahorro suele ser mínimo — ya vienen comprimidos |
+| PNG / JPG / WEBP | Gana la versión más chica entre WebP y el formato original. "Mantener formato" descarta el cambio a WebP | JPG y WebP, con pérdida (la resolución no se toca). PNG → PNG, sin pérdida: `png.js`, píxeles idénticos |
+| PDF | Se recodifica cada imagen de adentro y se reemplaza sólo la que mejora (`document.js`) | El texto y los vectores, sí. Las fotos, con pérdida leve; las capturas, sin pérdida |
+| DOCX / PPTX / XLSX / ODT / EPUB… | Se achican las imágenes sin cambiarles el formato y se reempaqueta: sale el mismo tipo de archivo | Texto y formato, sí. Las fotos JPG, con pérdida leve |
+| Cualquier otro (TXT, CSV, JSON…) | Dentro de un ZIP al máximo nivel | Sí |
+| ZIP / 7Z / GZ | No se tocan: ya están comprimidos | — |
 | RAR | No soportado | Crear `.rar` exige la herramienta con licencia de WinRAR; no existe códec libre |
 | MP4 / MOV / WEBM / MKV | `ffmpeg.wasm`: H.264 CRF 23 o 28, audio AAC | No — con pérdida |
 | MP3 / WAV / M4A / OGG | `ffmpeg.wasm`: MP3 a 128k o 192k | No — con pérdida |
@@ -63,9 +64,10 @@ Dos reglas transversales:
 - **Nunca se entrega algo más grande que el original.** Si toda
   recodificación engorda el archivo — pasa con lo que ya viene comprimido —
   se devuelve el original intacto y se dice así.
-- **Las imágenes se recodifican con pérdida.** La resolución no se toca y a
-  simple vista no se distingue, pero los píxeles no son idénticos. Para PNG
-  realmente sin pérdida, a nivel de bytes, está la fase 3 (oxipng).
+- **Lo que lleva firma digital no se toca:** comprimirlo la invalidaría.
+
+El nivel (Equilibrado / Agresivo) vale para todo: calidad 86 % o 76 % en
+imágenes, y CRF 23 o 28 en vídeo.
 
 ## Convertir — qué se puede y qué se pierde
 
@@ -76,10 +78,35 @@ no en letra chica.
 
 | Desde | Hacia | Cómo | Qué se conserva |
 |---|---|---|---|
-| DOCX, MD, HTML, TXT | PDF, DOCX, MD, HTML, TXT | Todo pasa por HTML intermedio (mammoth, marked, turndown, pdfmake, docx) | Texto, títulos, listas, tablas, enlaces e imágenes. No la maquetación exacta de Word |
-| PDF | DOCX, TXT, MD, HTML | pdf.js extrae el texto; títulos por tamaño de letra | **Sólo texto.** Un PDF escaneado no tiene texto: se avisa y se sugiere PNG/JPG |
+| DOCX, MD, HTML, TXT | PDF, DOCX, MD, HTML, TXT | Todo pasa por HTML intermedio (mammoth, marked, turndown, pdfmake, docx) | Texto, títulos, listas, tablas, enlaces e imágenes, con el tamaño que tenían en Word. Gráficos WMF/EMF pegados se pasan a PNG. No la maquetación exacta de Word |
+| PDF | DOCX, MD, HTML, TXT | `pdf-layout.js` reconstruye la estructura desde la geometría del PDF | Tablas (con celdas combinadas, anchos, rellenos y bordes), imágenes en su lugar, fuente, tamaño, negrita, cursiva, índices, enlaces, columnas. Tamaño de hoja y márgenes del original. Una tabla dibujada sin rayas sale como texto |
 | PDF | PNG, JPG | pdf.js dibuja cada página a ~144 ppp | Una imagen por página; varias van en un ZIP |
-| PPTX | DOCX, TXT, MD, HTML | Se lee el XML de cada diapositiva | **Sólo texto** de las diapositivas, en orden |
+| PPTX | DOCX, TXT, MD, HTML | Se lee el XML de cada diapositiva | Texto, imágenes (también las recortadas) y tablas, en orden de lectura, una diapositiva por hoja. No el diseño (fondos, posiciones, animaciones) |
+
+A Markdown, un documento con imágenes sale como ZIP: el `.md` y una carpeta
+`imagenes/` con rutas relativas (un `.md` no puede llevarlas adentro).
+
+### PDF → DOCX: cómo se reconstruye
+
+Un PDF no guarda "esto es una tabla" ni "esto es un párrafo": guarda letras
+sueltas, rayas y rectángulos en coordenadas. `pdf-layout.js` recorre la
+lista de operadores de pdf.js siguiendo la matriz de transformación y deduce:
+
+- **Tablas:** las rayas que se tocan forman una grilla; donde falta la raya
+  entre dos celdas, están combinadas. Excel dibuja muchos bordes "por debajo"
+  (un rectángulo negro y encima el relleno), así que además se buscan rayas
+  en el render de la página. Un gráfico también tiene rayas, pero sus barras
+  las cruzan: eso lo descarta como tabla.
+- **Imágenes:** el mapa de bits tal cual viene en el PDF; rotadas, máscaras
+  y logos vectoriales se recortan del render. Una firma que desborda su celda
+  va flotando, en su lugar, sin agrandar la fila.
+- **Texto:** líneas en orden de lectura, párrafos por geometría (la línea
+  anterior llegaba al borde de su columna), dos columnas detectadas por
+  página, superíndices por tamaño y altura.
+
+Verificado con Word: un formulario de Excel exportado a PDF vuelve a ser una
+sola tabla editable de una página, con el logo, los grises y las firmas en
+su lugar.
 | PNG, JPG, WEBP, AVIF, BMP, ICO, SVG, GIF | PNG, JPG, WEBP, AVIF\*, BMP, ICO, PDF | Canvas; BMP e ICO armados a mano; PDF con pdf-lib | JPG y BMP no tienen transparencia: se rellena con blanco. ICO trae 16 a 256 px |
 | GIF animado | MP4, WEBM | ffmpeg.wasm | La animación. Como imagen, sólo el primer cuadro |
 | XLSX, XLS, ODS, CSV, TSV, JSON | XLSX, ODS, CSV, JSON, HTML, MD | SheetJS 0.20.3 | Valores y fórmulas. Fechas en ISO (2026-01-15). Varias hojas a CSV: un ZIP |
@@ -105,9 +132,18 @@ Detalles que costaron:
   falla en silencio. Se descarta y el próximo trabajo carga una limpia.
 - **pdf.js dibuja a ritmo de `requestAnimationFrame`** con el intent normal,
   y el navegador lo congela en pestañas de fondo. Se usa `intent: 'print'`.
+- **Al terminar un render con intent `print`, pdf.js libera las imágenes de
+  la página.** Hay que sacarlas antes de dibujar; si no, cada una espera en
+  vano (eso hacía tardar 97 s un PDF de 30 páginas con fotos; ahora, 7).
+- **Lo que se dibuja dentro de una máscara suave no se ve.** Sin saltar esos
+  grupos, aparecían marcos negros difusos donde había una foto con borde
+  desvanecido.
+- **mammoth no da el tamaño con que Word muestra cada imagen.** Antes de
+  pasarle el archivo se anota en el texto alternativo de cada imagen y se lee
+  de ahí.
 - **HTML y Markdown de afuera no se ejecutan nunca:** se parsean con
-  `DOMParser` fuera de la página, se quitan scripts, eventos `on*` y enlaces
-  `javascript:`, y no se descarga ninguna imagen remota.
+  `DOMParser` fuera de la página, pasan por DOMPurify y no se descarga
+  ninguna imagen remota. Ver [SECURITY.md](SECURITY.md).
 
 ## Correr en local
 
@@ -129,8 +165,9 @@ reconstruir.
 ## Desplegar
 
 Destino: **Vercel**. Detecta Vite automáticamente (build `npm run build`,
-salida `dist/`), así que no hace falta ningún archivo de configuración —
-solo conectar el repo o subir la carpeta.
+salida `dist/`). `vercel.json` sólo agrega las cabeceras de seguridad; `npm
+run preview` aplica las mismas, así que lo que funciona ahí funciona
+desplegado.
 
 ```bash
 npx vercel --prod
@@ -147,15 +184,20 @@ src/
     tabs.js                pestañas Comprimir / Convertir (+ #hash)
     compressors/
       image.js               PNG / JPG / WEBP
-      document.js              PDF
-      generic.js                 respaldo universal (gzip)
-      media.js                     audio y vídeo
+      png.js, png-worker.js    PNG sin pérdida, en un worker
+      document.js              PDF: imágenes de adentro
+      office.js                DOCX / PPTX / XLSX / ODT / EPUB
+      generic.js               lo demás, a ZIP
+      media.js                 audio y vídeo
+      levels.js                qué significa cada nivel
     convert/
       index.js               pestaña Convertir: cola, enrutador, UI
       registry.js              qué se convierte a qué (única fuente)
       documents.js               DOCX/MD/HTML/TXT/PDF/PPTX vía HTML
       html-to-docx.js              HTML -> DOCX real (no altChunk)
-      pdf.js                       pdf.js: texto y render de páginas
+      pdf.js                       pdf.js: apertura y render de páginas
+      pdf-layout.js                PDF -> tablas, imágenes y texto
+      metafile.js                  WMF/EMF -> PNG
       images.js                    canvas, BMP, ICO, imagen -> PDF
       sheets.js                    SheetJS
       media.js                     ffmpeg: remux o recodificación
@@ -164,7 +206,15 @@ src/
       ffmpeg.js              motor compartido, cola exclusiva, recuperación
     utils/
       format.js                    bytes legibles + disparo de descarga
-vite.config.js               exclusiones e inclusiones del pre-bundling
+      guard.js                     validación de archivos antes de abrirlos
+      intake.js                    clic, soltar en cualquier parte, pegar
+      session.js                   avisos para lectores de pantalla y al cerrar
+vite.config.js               pre-bundling + cabeceras de vercel.json en preview
+vercel.json                  cabeceras de seguridad (CSP, HSTS, etc.)
+test/                        npm test: el PNG que sale es idéntico al que entra
+SECURITY.md                  lista de control de seguridad, punto por punto
+.github/                     Dependabot y auditoría de dependencias en CI
+video/                       video de presentación (Remotion, 9:16 y 16:9) — ver video/GUION.md
 FASES.txt                          plan completo para Claude Code
 ```
 

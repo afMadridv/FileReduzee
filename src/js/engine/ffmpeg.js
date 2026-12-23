@@ -58,6 +58,21 @@ function discardEngine(ffmpeg) {
 
 class EngineCrash extends Error {}
 
+// Trabajo en curso, para poder cortarlo. ffmpeg.wasm no tiene "parar": se
+// termina el worker y el próximo archivo levanta otro (el .wasm ya está en la
+// caché del navegador).
+let current = null;
+
+export function cancelMedia() {
+  if (!current || current.cancelled) return;
+  current.cancelled = true;
+  if (current.ffmpeg) discardEngine(current.ffmpeg);
+}
+
+function cancelError() {
+  return Object.assign(new Error('Cancelado.'), { cancelled: true });
+}
+
 async function safeExec(ffmpeg, args) {
   try {
     return await ffmpeg.exec(args);
@@ -83,7 +98,13 @@ let nextJob = 0;
 // nombre de salida único y lo registra para borrarlo al final.
 export function withMediaFile(file, onProgress, body) {
   return exclusive(async () => {
-    const ffmpeg = await getEngine(onProgress);
+    const work = { cancelled: false, ffmpeg: null };
+    current = work;
+    const ffmpeg = await getEngine(onProgress).catch((err) => {
+      current = null;
+      throw err;
+    });
+    work.ffmpeg = ffmpeg;
     const { fetchFile } = await import('@ffmpeg/util');
 
     const job = nextJob++;
@@ -96,10 +117,16 @@ export function withMediaFile(file, onProgress, body) {
     };
 
     try {
+      if (work.cancelled) throw cancelError();
       onProgress({ percent: null, stage: `Cargando ${formatBytes(file.size)} en memoria…` });
       await ffmpeg.writeFile(input, await fetchFile(file));
       return await body({ ffmpeg, input, name });
+    } catch (err) {
+      // Al terminar el worker, lo que estuviera esperando falla con un error
+      // cualquiera: lo que pasó de verdad es que lo cancelaron.
+      throw work.cancelled ? cancelError() : err;
     } finally {
+      current = null;
       // Sin esto cada archivo se suma al anterior y el tercero se queda sin RAM.
       for (const f of created) await ffmpeg.deleteFile(f).catch(() => {});
     }

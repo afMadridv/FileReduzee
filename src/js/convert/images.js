@@ -256,7 +256,7 @@ export async function convertImage(file, target, onProgress) {
   }
 
   if (alpha) notes.push(`${target.toUpperCase()} no admite transparencia: se rellenó con blanco.`);
-  if (extensionOf(file.name) === 'gif') notes.push('Se tomó el primer cuadro del GIF; para conservar la animación convertilo a MP4 o WEBM.');
+  if (extensionOf(file.name) === 'gif') notes.push('Se tomó el primer cuadro del GIF; para conservar la animación conviértelo a MP4 o WEBM.');
   if (extensionOf(file.name) === 'svg') notes.push(`SVG rasterizado a ${canvas.width}×${canvas.height} px.`);
 
   canvas.width = canvas.height = 0;
